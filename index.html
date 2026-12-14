@@ -63,6 +63,16 @@ input{font:inherit;width:100%;padding:10px 12px;border:1px solid var(--line);bor
 
 <script>
 const PREFIX = "classscreens-";
+const iceServers = [
+  { urls: "stun:stun.relay.metered.ca:80" },
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "turn:global.relay.metered.ca:80", username: "2b609d251ebbeb9959bac4e0", credential: "mPXgGQQmYKWGrBEX" },
+  { urls: "turn:global.relay.metered.ca:80?transport=tcp", username: "2b609d251ebbeb9959bac4e0", credential: "mPXgGQQmYKWGrBEX" },
+  { urls: "turn:global.relay.metered.ca:443", username: "2b609d251ebbeb9959bac4e0", credential: "mPXgGQQmYKWGrBEX" },
+  { urls: "turns:global.relay.metered.ca:443?transport=tcp", username: "2b609d251ebbeb9959bac4e0", credential: "mPXgGQQmYKWGrBEX" }
+];
+const PEER_OPTS = { config: { iceServers } };
+const MAX_BITRATE = 500000; // bits per second, keeps relayed data low
 const $ = id => document.getElementById(id);
 const code = location.hash.slice(1).replace(/[^a-z0-9]/gi, "").toLowerCase();
 
@@ -79,7 +89,7 @@ function startTeacher(){
   if (!room) room = randomCode();
   try { sessionStorage.setItem("room", room); } catch(e){}
 
-  const peer = new Peer(PREFIX + room);
+  const peer = new Peer(PREFIX + room, PEER_OPTS);
   peer.on("open", () => {
     const url = location.origin + location.pathname + "#" + room;
     $("link").value = url;
@@ -156,11 +166,13 @@ function startStudent(){
       stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 10 }, audio: false });
     } catch(e){ say("Sharing was cancelled. Click “Share my screen” to try again.", true); return; }
 
+    try { stream.getVideoTracks()[0].contentHint = "detail"; } catch(e){}
     say("Connecting to your teacher…");
-    peer = new Peer();
+    peer = new Peer(undefined, PEER_OPTS);
     peer.on("open", () => {
       const call = peer.call(PREFIX + code, stream, { metadata: { name } });
       if (!call) { say("Could not reach the classroom.", true); return; }
+      capBitrate(call);
       $("share").classList.add("hide");
       $("stop").classList.remove("hide");
       say("You are sharing your screen with your teacher.");
@@ -174,6 +186,23 @@ function startStudent(){
     });
   };
   $("stop").onclick = () => end("You stopped sharing.");
+
+  function capBitrate(call){
+    let tries = 0;
+    const t = setInterval(async () => {
+      const pc = call.peerConnection;
+      const sender = pc && pc.getSenders().find(x => x.track && x.track.kind === "video");
+      if (sender) {
+        clearInterval(t);
+        try {
+          const p = sender.getParameters();
+          if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+          p.encodings[0].maxBitrate = MAX_BITRATE;
+          await sender.setParameters(p);
+        } catch(e){}
+      } else if (++tries > 20) clearInterval(t);
+    }, 500);
+  }
 
   function end(text, bad){
     if (stream) stream.getTracks().forEach(t => t.stop());
