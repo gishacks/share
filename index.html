@@ -107,7 +107,19 @@ function startTeacher(){
   peer.on("call", call => {
     call.answer();
     const name = (call.metadata && call.metadata.name) || "Student";
-    call.on("stream", stream => addTile(call, name, stream));
+    $("status").className = "";
+    $("status").textContent = name + " is connecting…";
+    setTimeout(() => {
+      if (!document.getElementById("t-" + call.peer)) {
+        const st = call.peerConnection && call.peerConnection.iceConnectionState;
+        $("status").textContent = name + " has not connected (state: " + st + ").";
+        $("status").className = "err";
+      }
+    }, 15000);
+    call.on("stream", stream => {
+      $("status").textContent = "Classroom is open. Keep this tab open while students share.";
+      addTile(call, name, stream);
+    });
     call.on("close", () => removeTile(call.peer));
     call.on("error", () => removeTile(call.peer));
   });
@@ -175,7 +187,19 @@ function startStudent(){
       capBitrate(call);
       $("share").classList.add("hide");
       $("stop").classList.remove("hide");
-      say("You are sharing your screen with your teacher.");
+      say("Connecting to your teacher…");
+      const check = () => {
+        const st = call.peerConnection && call.peerConnection.iceConnectionState;
+        if (st === "connected" || st === "completed") say("Connected. Your teacher can see your screen.");
+        else if (st === "failed") end("Could not connect to your teacher (state: failed). Your network may block the connection. Try another network or browser.", true);
+        else if (st === "disconnected") say("Connection interrupted. Trying to reconnect…");
+      };
+      if (call.peerConnection) call.peerConnection.addEventListener("iceconnectionstatechange", check);
+      setTimeout(() => {
+        const st = call.peerConnection && call.peerConnection.iceConnectionState;
+        if (stream && st !== "connected" && st !== "completed")
+          say("Still not connected (state: " + st + "). Ask your teacher if the classroom page is open.", true);
+      }, 15000);
       call.on("close", () => end("The connection to your teacher closed."));
       stream.getVideoTracks()[0].addEventListener("ended", () => end("You stopped sharing."));
     });
